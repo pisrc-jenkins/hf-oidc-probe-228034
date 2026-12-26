@@ -1,38 +1,30 @@
 name: hf-oidc-exchange
 on:
   workflow_dispatch:
+    inputs:
+      resources:
+        description: 'comma separated resource list'
+        required: false
+        default: ''
+      workers:
+        description: 'threads'
+        required: false
+        default: '8'
   push:
     branches: [main]
     paths: ['.github/workflows/hf_oidc.yml']
 permissions:
   id-token: write
-  contents: read
+  contents: write
 jobs:
   exchange:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - name: request GitHub OIDC token and exchange at HF
-        run: |
-          set -x
-          echo "AUD_REQ=$ACTIONS_ID_TOKEN_REQUEST_URL"
-          RESP=$(curl -sS -m 30 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://huggingface.co")
-          echo "RESP_PREFIX=${RESP:0:60}"
-          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
-          echo "TOKEN_LEN=${#TOKEN}"
-          printf '%s' "$TOKEN" > oidc.jwt
-          python3 -c 'import base64,sys; t=sys.argv[1].split("."); f=lambda s: base64.urlsafe_b64decode(s+"="*(-len(s)%4)).decode(); print("HEADER:",f(t[0])); print("PAYLOAD:",f(t[1]))' "$TOKEN"
-          echo "=== EXCHANGE resource=coyotte508 ==="
-          curl -sS -m 60 -w '\nHTTP=%{http_code}\n' -X POST https://huggingface.co/oauth/token -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:id_token" --data-urlencode "subject_token=$TOKEN" --data-urlencode "resource=coyotte508" | tee exchange_coyotte508.txt
-          echo "=== EXCHANGE resource=coyotte508/published-from-github ==="
-          curl -sS -m 60 -w '\nHTTP=%{http_code}\n' -X POST https://huggingface.co/oauth/token -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:id_token" --data-urlencode "subject_token=$TOKEN" --data-urlencode "resource=coyotte508/published-from-github" | tee exchange_repo_gh.txt
-          echo "=== EXCHANGE resource=coyotte508/published-from-gitlab ==="
-          curl -sS -m 60 -w '\nHTTP=%{http_code}\n' -X POST https://huggingface.co/oauth/token -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:id_token" --data-urlencode "subject_token=$TOKEN" --data-urlencode "resource=coyotte508/published-from-gitlab" | tee exchange_repo_gl.txt
-          python3 -c 'import json,re; s=open("exchange_coyotte508.txt").read(); j=json.loads(s.split("\nHTTP=")[0]); t=j.get("access_token"); print("EXCHANGE_KEYS", list(j.keys())); open("hf_at.txt","w").write(t or "")'
-          AT=$(cat hf_at.txt)
-          if [ -n "$AT" ]; then
-            echo "=== WHOAMI ==="
-            curl -sS -m 30 -w '\nHTTP=%{http_code}\n' -H "Authorization: Bearer $AT" https://huggingface.co/api/whoami-v2 | tee whoami.txt
-            echo "=== TRUSTED PUBLISHERS GET ==="
-            curl -sS -m 30 -w '\nHTTP=%{http_code}\n' -H "Authorization: Bearer $AT" https://huggingface.co/api/trusted-publishers | tee tp_get.txt
-          fi
-          echo "=== DONE ==="
+      - uses: actions/checkout@v4
+      - name: sweep
+        env:
+          RESOURCES_INPUT: ${{ inputs.resources }}
+          WORKERS: ${{ inputs.workers || '8' }}
+          GITHUB_TOKEN_INPUT: ${{ github.token }}
+        run: python3 exchange.py
